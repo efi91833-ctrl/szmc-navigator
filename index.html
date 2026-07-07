@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shaare Zedek Medical Center — 3D Walkthrough</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,Segoe UI,Arial,sans-serif;background:#0e1420}
+  #c{display:block;width:100%;height:100%}
+  .panel{position:absolute;background:rgba(15,22,34,.85);color:#e8edf5;border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 12px;backdrop-filter:blur(6px);font-size:13px}
+  #hud{top:12px;left:12px;max-width:270px}
+  #hud h1{font-size:15px;margin:0 0 2px}
+  #hud .sub{color:#9fb0c8;font-size:11px;margin-bottom:8px}
+  button{background:#2b3b55;color:#e8edf5;border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:5px 9px;margin:2px;cursor:pointer;font-size:12px}
+  button:hover{background:#3b5079}
+  button.on{background:#3f7ad1;border-color:#6ea3ee}
+  button.fl{width:32px;padding:5px 0}
+  #floors{margin-top:6px}
+  #info{bottom:12px;left:12px;max-width:340px;font-size:12px;line-height:1.45;color:#c6d2e4;display:none}
+  #status{top:12px;right:12px;text-align:right;max-width:280px}
+  #status .b{color:#8fc1ff;font-weight:600}
+  #status .d{color:#ffd98a}
+  #help{position:absolute;bottom:12px;right:12px;color:#9fb0c8;font-size:11px;text-align:right;pointer-events:none}
+  #cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:rgba(255,255,255,.8);display:none;pointer-events:none}
+  .est{color:#ffd98a}
+  a{color:#8fc1ff}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="panel">
+  <h1>Shaare Zedek Medical Center</h1>
+  <div class="sub">Jerusalem · footprints from OpenStreetMap · interiors schematic</div>
+  <div>
+    <button id="bExt" class="on">Exterior</button>
+    <button id="bWalk">Walk inside</button>
+    <button id="bNotes">Accuracy notes</button>
+  </div>
+  <div id="floors"></div>
+  <div style="margin-top:6px"><button id="bFull">Show full building</button></div>
+  <div id="navp" style="margin-top:8px;border-top:1px solid rgba(255,255,255,.15);padding-top:7px">
+    <b>🧭 Navigation · ניווט</b><br>
+    <span style="font-size:11px;color:#9fb0c8">From: Main Entrance, Floor 4 · מהכניסה הראשית</span>
+    <select id="navDest" aria-label="Destination" style="width:100%;margin:5px 0;padding:7px;background:#22304a;color:#fff;border-radius:6px;border:1px solid #456;font-size:13px"></select>
+    <button id="bGo" style="background:#2e8b57">Navigate</button><button id="bClr">Clear</button>
+    <button id="bSpeakEn" title="Voice guidance">🔊 EN</button><button id="bSpeakHe" title="הנחיה קולית">🔊 עב</button><br>
+    <button id="bWalkRoute" disabled style="background:#3f7ad1;width:52%">🚶 Walk it myself · אני הולך</button><button id="bAuto" disabled style="width:22%">▶ Auto</button><button id="bSpd" style="width:20%">×2.5</button>
+    <div id="steps" style="font-size:12px;margin-top:6px;max-height:200px;overflow:auto;line-height:1.55"></div>
+  </div>
+</div>
+<div id="status" class="panel">Active building: <span class="b" id="sBld">Main Hospital Building</span><br><span id="sFloor"></span></div>
+<div id="info" class="panel">
+  <b>What's accurate vs. estimated</b><br>
+  ✔ Building footprints, positions and campus boundary: real surveyed data (OpenStreetMap).<br>
+  ✔ Main building: ~10 stories, 3 lowest floors protected/underground (ORs, emergency services, pharmacy) — per SZMC.<br>
+  ✔ Anchored facts: main entrance floor 4, adult ER floor 2, pediatric ER floor 6, Wilf Children's Hospital on floors 6–7 of the Next Generation building.<br>
+  ✔ From photos: stone-band facade with recessed window strips, white roof parapet, gable sign, entrance canopy, landmark chimney.<br>
+  <span class="est">≈ Room layouts, corridors and most department-to-floor placements are schematic estimates</span> — real floor plans are not public. Tell me corrections and I'll apply them.<br>
+  Walls and the building shell are solid in Walk mode — use door gaps and the floor buttons (elevator).<br>
+  Click any large building in Exterior view to make it active.
+</div>
+<div id="help">Exterior: drag rotate · wheel zoom · right-drag pan · click building selects<br>Walk: click view to lock mouse · WASD move · Shift run · Esc release · floor buttons = elevator</div>
+<div id="cross"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+if(!window.THREE){document.body.innerHTML='<p style="color:#fff;padding:30px">Could not load Three.js from CDN — check internet connection and reload.</p>';throw new Error('no three');}
+
+/* ---------- DATA (from OpenStreetMap, local meters, x=east, y=south) ---------- */
+const SITE=[[-163.6,-66.8],[-58.8,-264.6],[-51.3,-270.9],[-43.6,-269.9],[-33.4,-264.6],[-16.9,-256],[4.4,-232.9],[66.8,-149.9],[169.5,-35.4],[169.3,116.9],[165.6,169.8],[170.9,265.3],[156.9,264.8],[141.4,261],[128.1,251.9],[115.1,235.5],[22.6,71.7],[-1.5,86.2],[-70.9,-44.7],[-53.9,-53.9],[-70,-87.7],[-127.4,-45.4]];
+const BLD=[
+ {id:405,name:"Main Hospital Tower",he:"הבניין הראשי",above:7,below:3,tot:10,interior:1,
+  pts:[[4.7,-113.6],[29.3,-66.7],[-29.6,-36.2],[-54.2,-83.1]]},
+ {id:476,name:"Main Hospital Building",he:"מתחם מרכזי",above:7,below:3,tot:10,interior:1,
+  pts:[[33.9,53.2],[61.2,41.7],[91.9,25.3],[78.7,0.9],[58.7,11.5],[35.9,-30.8],[51.7,-39.2],[38.5,-63.6],[-43.1,-20.1],[-30.8,2.8],[-22.5,-1.5],[-3,34.7],[4.6,30.7],[8.6,38.2],[-4.3,45.1],[7.6,67.2]]},
+ {id:393,name:"Next Generation Bldg (Wilf Children's)",he:"בניין יקום / וילף",above:5,below:3,tot:8,interior:1,
+  pts:[[38.5,-63.6],[51.7,-39.2],[35.9,-30.8],[58.7,11.5],[78.7,0.9],[91.9,25.3],[61.2,41.7],[64.3,47.6],[91.4,33.2],[125.7,97],[98.9,111.3],[125.1,160],[98.9,173.9],[33.9,53.2],[7.6,67.2],[-4.3,45.1],[8.6,38.2],[4.6,30.7],[-3,34.7],[-22.5,-1.5],[-30.8,2.8],[-43.1,-20.1]]},
+ {id:390,name:"North-West Wing",he:"אגף צפון-מערבי",above:5,below:0,tot:5,interior:0,
+  pts:[[-67.1,-110.9],[-10,-140],[-2.3,-125.1],[-59.3,-96]]},
+ {id:492,name:"Annex",above:3,below:0,tot:3,interior:0,pts:[[41.3,-28.5],[51.3,-33.9],[70.5,0.8],[60.5,6.3]]},
+ {id:341,name:"North Campus Building",above:2,below:0,tot:2,interior:0,
+  pts:[[-53.3,-201.3],[-92.3,-166],[-93.7,-163],[-93.2,-161],[-78,-158.2],[-77.3,-156.1],[-77.3,-143.5],[-77.3,-141],[-57.7,-148.4],[-42.3,-156.7],[-39.1,-159.8],[-40,-161.9],[-54.5,-167.5],[-52.4,-198.4]]},
+ {id:342,name:"",above:1,below:0,tot:1,interior:0,pts:[[-28.9,-206.8],[-24.4,-201.5],[-18,-206.8],[-22.5,-212.1]]},
+ {id:343,name:"",above:1,below:0,tot:1,interior:0,pts:[[-25.1,-180.9],[-18.9,-172.5],[-13.4,-176.5],[-19.5,-184.9]]},
+ {id:344,name:"",above:1,below:0,tot:1,interior:0,pts:[[-10.3,-184.5],[-7.1,-180.5],[-0.4,-185.8],[-3.5,-189.8]]},
+ {id:345,name:"",above:1,below:0,tot:1,interior:0,pts:[[-2,-172.5],[3.6,-165.9],[11,-172.2],[5.4,-178.7]]},
+ {id:346,name:"",above:1,below:0,tot:1,interior:0,pts:[[34.3,-157],[39.2,-151.7],[43.6,-155.6],[38.7,-160.9]]},
+ {id:347,name:"Service Building",above:2,below:0,tot:2,interior:0,pts:[[-76.6,-229.6],[-67.1,-224.4],[-59.1,-238.6],[-68.6,-243.9]]}
+];
+/* Department directory. est=schematic estimate; others anchored to public SZMC info */
+const DIR={
+ main:{1:["Sterile supply · Pharmacy · Logistics (protected)",0],2:["EMERGENCY (ER) · Trauma · Imaging (protected)",0],3:["Operating Rooms · ICU (protected)",1],4:["MAIN ENTRANCE · Lobby · Information · Café · Synagogue",0],5:["Internal Medicine wards",1],6:["Pediatric ER (bridge to Wilf) · Pediatrics",0],7:["Surgical wards",1],8:["Maternity · Delivery rooms",1],9:["Obstetrics & Gynecology",1],10:["Oncology day care · Administration",1]},
+ wilf:{1:["Parking · Services",1],2:["Clinics",1],3:["Clinics · Labs",1],4:["Lobby · Outpatient pavilion",1],5:["Outpatient clinics",1],6:["WILF CHILDREN'S HOSPITAL — Pediatric ER · Inpatient",0],7:["WILF CHILDREN'S HOSPITAL — Nagel Inpatient Pavilion",0],8:["Offices · Research",1]}
+};
+const FH=3.7, ENTRY=4; // floor height; plaza = base of floor 4
+const floorY=f=>(f-ENTRY)*FH;
+
+/* ---------- helpers ---------- */
+function inside(p,poly){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){if(((poly[i][1]>p[1])!=(poly[j][1]>p[1]))&&(p[0]<(poly[j][0]-poly[i][0])*(p[1]-poly[i][1])/(poly[j][1]-poly[i][1])+poly[i][0]))c=!c;}return c;}
+function polyShape(pts){const s=new THREE.Shape();s.moveTo(pts[0][0],-pts[0][1]);for(let i=1;i<pts.length;i++)s.lineTo(pts[i][0],-pts[i][1]);s.closePath();return s;}
+function extrude(pts,h,mat,y){const g=new THREE.ExtrudeGeometry(polyShape(pts),{depth:h,bevelEnabled:false});const m=new THREE.Mesh(g,mat);m.rotation.x=-Math.PI/2;m.position.y=y||0;return m;}
+function inset(pts,d){ // offset polygon inward by d
+ let A=0;for(let i=0;i<pts.length;i++){const j=(i+1)%pts.length;A+=pts[i][0]*pts[j][1]-pts[j][0]*pts[i][1];}
+ const s=A>0?1:-1,N=pts.length,res=[];
+ for(let i=0;i<N;i++){const p0=pts[(i+N-1)%N],p1=pts[i],p2=pts[(i+1)%N];
+  const e0=[p1[0]-p0[0],p1[1]-p0[1]],e1=[p2[0]-p1[0],p2[1]-p1[1]];
+  const l0=Math.hypot(e0[0],e0[1])||1,l1=Math.hypot(e1[0],e1[1])||1;
+  const n0=[-e0[1]*s/l0,e0[0]*s/l0],n1=[-e1[1]*s/l1,e1[0]*s/l1];
+  const dt=Math.max(-0.9,n0[0]*n1[0]+n0[1]*n1[1]);
+  const k=d/(1+dt);
+  res.push([p1[0]+(n0[0]+n1[0])*k,p1[1]+(n0[1]+n1[1])*k]);}
+ return res;}
+function extrudeWall(pts,t,h,mat,y){ // hollow wall of thickness t — no coplanar caps, no z-fighting
+ const sh=polyShape(pts);const ip=inset(pts,t);
+ const hole=new THREE.Path();hole.moveTo(ip[0][0],-ip[0][1]);
+ for(let i=1;i<ip.length;i++)hole.lineTo(ip[i][0],-ip[i][1]);hole.closePath();sh.holes.push(hole);
+ const g=new THREE.ExtrudeGeometry(sh,{depth:h,bevelEnabled:false});
+ const m=new THREE.Mesh(g,mat);m.rotation.x=-Math.PI/2;m.position.y=y||0;return m;}
+function textSprite(txt,big,wd){const cv=document.createElement('canvas');cv.width=1024;cv.height=160;const x=cv.getContext('2d');x.fillStyle='rgba(10,16,28,.72)';x.beginPath();x.roundRect?x.roundRect(6,6,1012,148,26):x.rect(6,6,1012,148);x.fill();x.fillStyle='#fff';x.font=(big?66:54)+'px system-ui,Arial';x.textAlign='center';x.textBaseline='middle';x.fillText(txt.slice(0,46),512,80);const t=new THREE.CanvasTexture(cv);const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:t,depthTest:!big,depthWrite:false}));const w2=big?46:(wd||8.5);sp.scale.set(w2,big?7.2:w2*0.16,1);return sp;}
+
+/* ---------- scene ---------- */
+const canvas=document.getElementById('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.localClippingEnabled=true; // cutaway via clipping planes
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0xb8cde0);
+scene.fog=new THREE.Fog(0xb8cde0,420,1100);
+const cam=new THREE.PerspectiveCamera(60,2,0.1,2000);
+const hemi=new THREE.HemisphereLight(0xdfeaff,0x5c5f4e,0.55);scene.add(hemi);
+const amb=new THREE.AmbientLight(0xfff8ec,0.38);scene.add(amb);
+const sun=new THREE.DirectionalLight(0xfff2dd,0.8);
+sun.position.set(140,220,60);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+const sc=sun.shadow.camera;sc.left=-280;sc.right=280;sc.top=280;sc.bottom=-280;sc.far=700;
+scene.add(sun);
+
+/* ground */
+const gnd=new THREE.Mesh(new THREE.PlaneGeometry(1600,1600),new THREE.MeshLambertMaterial({color:0x767952}));
+gnd.rotation.x=-Math.PI/2;gnd.position.y=-0.25;gnd.receiveShadow=true;scene.add(gnd);
+const pave=extrude(SITE,0.22,new THREE.MeshLambertMaterial({color:0xb3ac99}),-0.22);
+pave.receiveShadow=true;scene.add(pave);
+
+/* trees */
+const trunkM=new THREE.MeshLambertMaterial({color:0x6d4c33}),leafM=new THREE.MeshLambertMaterial({color:0x4f7a3a});
+let placed=0,tries=0;
+while(placed<45&&tries<600){tries++;const x=-160+Math.random()*330,y=-260+Math.random()*520;
+ if(!inside([x,y],SITE))continue;if(BLD.some(b=>inside([x,y],b.pts)))continue;
+ const t=new THREE.Group();const tr=new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.5,3.2,6),trunkM);tr.position.y=1.6;
+ const lf=new THREE.Mesh(new THREE.IcosahedronGeometry(2.1+Math.random()*1.2,1),leafM);lf.position.y=4.4;lf.castShadow=true;
+ t.add(tr,lf);t.position.set(x,0,y);scene.add(t);placed++;}
+/* landmark chimney at the north service area (visible in photos across Jerusalem) */
+const chim=new THREE.Mesh(new THREE.CylinderGeometry(1.15,1.9,46,14),new THREE.MeshLambertMaterial({color:0xcfc8b6}));
+chim.position.set(-64,23,-214);chim.castShadow=true;scene.add(chim);
+const chimBase=new THREE.Mesh(new THREE.CylinderGeometry(2.6,3,6,14),new THREE.MeshLambertMaterial({color:0xbdb49f}));
+chimBase.position.set(-64,3,-214);scene.add(chimBase);
+
+/* ---------- buildings: facades ---------- */
+const DS=THREE.DoubleSide; // facade must render from inside too, else walls are invisible indoors
+const stoneM=new THREE.MeshLambertMaterial({color:0xe3dcc6,side:DS});
+const stone2M=new THREE.MeshLambertMaterial({color:0xd7cfb8,side:DS});
+const glassM=new THREE.MeshLambertMaterial({color:0x4a5c6e,transparent:true,opacity:0.55,side:DS}); // see-through windows
+const roofM=new THREE.MeshLambertMaterial({color:0xb2a88e,side:DS});
+const railM=new THREE.MeshLambertMaterial({color:0xeef1f4});
+const facadeMeshes=[],bldLabels=[];
+for(const b of BLD){
+ b.group=new THREE.Group();scene.add(b.group);
+ b.floorGroups={};
+ b.wallMat=((b.id===476||b.id===405)?stoneM:stone2M).clone();
+ b.glassMat=glassM.clone();b.glassMat.opacity=0.85;
+ const wall=extrudeWall(b.pts,0.4,b.above*FH,b.wallMat,0); // one hollow wall — solid from inside, no z-fighting
+ wall.castShadow=wall.receiveShadow=true;wall.userData.b=b;
+ facadeMeshes.push(wall);b.group.add(wall);b.wall=wall;
+ // window strips mounted on the outside of each facade edge, per floor (per photos)
+ let wA=0;for(let i=0;i<b.pts.length;i++){const j=(i+1)%b.pts.length;wA+=b.pts[i][0]*b.pts[j][1]-b.pts[j][0]*b.pts[i][1];}
+ const wS=wA>0?1:-1; // polygon winding → deterministic outward normal (probe tests fail on concave shapes)
+ for(let i=0;i<b.pts.length;i++){const p1=b.pts[i],p2=b.pts[(i+1)%b.pts.length];
+   const dx=p2[0]-p1[0],dy=p2[1]-p1[1],len=Math.hypot(dx,dy);if(len<4)continue;
+   const nx=dy*wS/len,ny=-dx*wS/len;const mx=(p1[0]+p2[0])/2,my=(p1[1]+p2[1])/2;
+   const ang=-Math.atan2(dy,dx);
+   for(let fl=0;fl<b.above;fl++){
+     const wb=new THREE.Mesh(new THREE.BoxGeometry(len-0.8,1.5,0.1),b.glassMat);
+     wb.rotation.y=ang;wb.position.set(mx+nx*0.12,fl*FH+2.95,my+ny*0.12);
+     wb.userData.b=b;facadeMeshes.push(wb);b.group.add(wb);}
+ }
+ b.roof=extrude(b.pts,0.5,roofM,b.above*FH-0.02);b.roof.castShadow=true;b.group.add(b.roof);
+ b.parapet=new THREE.Group();b.group.add(b.parapet);
+ if(b.above>=5){ // white parapet railing along roof edge (per photos)
+   const ry=b.above*FH+0.5+0.45;
+   for(let i=0;i<b.pts.length;i++){const p1=b.pts[i],p2=b.pts[(i+1)%b.pts.length];
+     const dx=p2[0]-p1[0],dy=p2[1]-p1[1],len=Math.hypot(dx,dy);if(len<2)continue;
+     const rl=new THREE.Mesh(new THREE.BoxGeometry(len,0.9,0.1),railM);
+     rl.rotation.y=-Math.atan2(dy,dx);rl.position.set((p1[0]+p2[0])/2,ry,(p1[1]+p2[1])/2);
+     b.parapet.add(rl);}
+ }
+ if(b.name){const c=b.pts.reduce((s,p)=>[s[0]+p[0],s[1]+p[1]],[0,0]).map(v=>v/b.pts.length);
+   const sp=textSprite(b.name,true);sp.position.set(c[0],b.above*FH+7,c[1]);scene.add(sp);bldLabels.push(sp);}
+}
+
+/* ---------- schematic interiors ---------- */
+const wallM=new THREE.MeshLambertMaterial({color:0xf1efe9});
+const corM=new THREE.MeshLambertMaterial({color:0x7c919c});
+const liteM=new THREE.MeshBasicMaterial({color:0xfffbe8}); // ceiling light fixtures (unlit = glow)
+const slabM=new THREE.MeshLambertMaterial({color:0xe4e1d8});
+const ceilM=new THREE.MeshLambertMaterial({color:0xdad7ce,side:THREE.DoubleSide});
+const coreM=new THREE.MeshLambertMaterial({color:0x7d8ca3});
+const deptCol=[0x3f7ad1,0xd15b3f,0x3fa66b,0xb08c2a,0x8a5fc9,0x2a9db0,0xc94f7c,0x5b7a3f,0x8c6f4a,0x4a6d8c];
+/* ---------- navigation graph ---------- */
+const NAV={nodes:[],adj:[],rooms:[],depts:[],entrance:-1};
+function navNode(x,z,f,bid){NAV.nodes.push({x,z,f,b:bid});NAV.adj.push([]);return NAV.nodes.length-1;}
+function navLink(a,c){const A=NAV.nodes[a],B=NAV.nodes[c];const df=Math.abs(A.f-B.f);
+ const d=Math.hypot(A.x-B.x,A.z-B.z)+(df?15+8*df:0);
+ NAV.adj[a].push([c,d]);NAV.adj[c].push([a,d]);}
+function nearestNav(list,x,z){let bn=-1,bd=1e18;for(const n of list){const N=NAV.nodes[n];const dd=(N.x-x)*(N.x-x)+(N.z-z)*(N.z-z);if(dd<bd){bd=dd;bn=n;}}return bn;}
+function buildInterior(b,dir){
+ const pts=b.pts;
+ // longest edge → corridor axis
+ let bl=0,ba=0;for(let i=0;i<pts.length;i++){const j=(i+1)%pts.length,dx=pts[j][0]-pts[i][0],dy=pts[j][1]-pts[i][1],l=dx*dx+dy*dy;if(l>bl){bl=l;ba=Math.atan2(dy,dx);}}
+ const ca=Math.cos(ba),sa=Math.sin(ba);
+ const c=pts.reduce((s,p)=>[s[0]+p[0],s[1]+p[1]],[0,0]).map(v=>v/pts.length);
+ let umin=1e9,umax=-1e9,vmin=1e9,vmax=-1e9;
+ for(const p of pts){const u=(p[0]-c[0])*ca+(p[1]-c[1])*sa,v=-(p[0]-c[0])*sa+(p[1]-c[1])*ca;
+  if(u<umin)umin=u;if(u>umax)umax=u;if(v<vmin)vmin=v;if(v>vmax)vmax=v;}
+ const P=(u,v)=>[c[0]+u*ca-v*sa,c[1]+u*sa+v*ca];
+ const rotU=-ba,rotV=-ba-Math.PI/2;
+ const CH=1.7,RD=6.5,RW=6,WH=3.3,WT=0.14;
+ // find up to 3 corridors: v-lines with longest inside runs, well separated
+ const runs=[],used=[];
+ for(let k=0;k<3;k++){let best=null;
+  for(let v=vmin+3;v<=vmax-3;v+=1){
+   if(used.some(uv=>Math.abs(uv-v)<2*(RD+CH)+1.5))continue;
+   let run=0,runStart=0,bestRun=0,bs=0,be=0;
+   for(let u=umin;u<=umax;u+=2){
+    if(inside(P(u,v),pts)&&inside(P(u,v-CH),pts)&&inside(P(u,v+CH),pts)){if(run===0)runStart=u;run++;if(run>bestRun){bestRun=run;bs=runStart;be=u;}}
+    else run=0;}
+   if(bestRun&&(!best||bestRun>best.r))best={v,r:bestRun,bs,be};}
+  if(!best||best.r*2<26)break;runs.push(best);used.push(best.v);}
+ if(!runs.length)runs.push({v:0,bs:umin+4,be:umax-4,r:1});
+ // main cross-aisle position (lobby axis): center of run 0, clamped into all runs
+ let uc=(runs[0].bs+runs[0].be)/2;
+ {let lo=-1e9,hi=1e9;for(const r of runs){lo=Math.max(lo,r.bs);hi=Math.min(hi,r.be);}
+  if(lo+6<hi)uc=Math.min(Math.max(uc,lo+3),hi-3);}
+ b.uc=uc;
+ b.spawn=P((runs[0].bs+runs[0].be)/2-8,runs[0].v); // spawn away from labels & elevator core
+ b.spawnYaw=Math.atan2(ca,sa);                     // face down the corridor
+ b.ceils={};b.colliders={};b.navFloor={};b.elevNodes={};
+ b.innerPts=inset(pts,0.45); // wall inner face
+ b.shell=[];for(let i=0;i<b.innerPts.length;i++){const p1=b.innerPts[i],p2=b.innerPts[(i+1)%b.innerPts.length];b.shell.push([p1[0],p1[1],p2[0],p2[1]]);}
+ const U=[ca,sa],V=[-sa,ca];
+ const segU=(segs,cx,cz,half)=>segs.push([cx-U[0]*half,cz-U[1]*half,cx+U[0]*half,cz+U[1]*half]);
+ const segV=(segs,cx,cz,half)=>segs.push([cx-V[0]*half,cz-V[1]*half,cx+V[0]*half,cz+V[1]*half]);
+ for(let f=1;f<=b.tot;f++){
+  const g=new THREE.Group();g.visible=false;scene.add(g);b.floorGroups[f]=g;
+  const segs=[];b.colliders[f]=segs;
+  const y0=floorY(f);
+  const spts=inset(pts,0.2); // slab tucked inside the wall thickness — no coplanar faces
+  const slab=extrude(spts,0.15,slabM,y0);g.add(slab);
+  const ceil=extrude(spts,0.12,ceilM,y0+FH-0.25);g.add(ceil);b.ceils[f]=ceil;
+  const acc=new THREE.MeshLambertMaterial({color:deptCol[(f-1)%deptCol.length]});
+  const fl=[];b.navFloor[f]=fl;const runChains=[]; // nav nodes on this floor
+  let ri=0; // room counter → door plates
+  const special=["Nurses' Station · תחנת אחיות","Waiting · המתנה","Treatment · טיפולים","Exam · בדיקה","Staff · צוות","Storage · מחסן"];
+  for(const r of runs){
+   const cl=r.be-r.bs;if(cl<8)continue;
+   const cc=P((r.bs+r.be)/2,r.v);
+   const cor=new THREE.Mesh(new THREE.BoxGeometry(cl,0.05,CH*2),corM);
+   cor.rotation.y=rotU;cor.position.set(cc[0],y0+0.19,cc[1]);g.add(cor);
+   for(let lu=r.bs+3;lu<r.be-1;lu+=7){ // fluorescent strips along corridor ceiling
+     const lp=P(lu,r.v);const lgt=new THREE.Mesh(new THREE.BoxGeometry(2,0.07,0.5),liteM);
+     lgt.rotation.y=rotU;lgt.position.set(lp[0],y0+FH-0.32,lp[1]);g.add(lgt);}
+   const chain=[];let prevN=-1; // corridor waypoints every 5m
+   for(let nu=r.bs+2;nu<=r.be-2;nu+=5){const np=P(nu,r.v);const nid=navNode(np[0],np[1],f,b.id);
+     chain.push(nid);fl.push(nid);if(prevN>=0)navLink(prevN,nid);prevN=nid;}
+   runChains.push(chain);r.chain=chain;
+   // rooms both sides of this corridor
+   for(let s=-1;s<=1;s+=2){
+    for(let u=r.bs+1;u+RW<r.be-1;u+=RW){
+     const u0=u,u1=u+RW,vin=r.v+s*CH,vout=r.v+s*(CH+RD);
+     if(u1>uc-2.2&&u0<uc+2.2)continue; // keep the cross-aisle open (no rooms in the lobby axis)
+     const corners=[P(u0,vin),P(u1,vin),P(u0,vout),P(u1,vout),P((u0+u1)/2,r.v+s*(CH+RD/2))];
+     if(!corners.every(p=>inside(p,pts)))continue;
+     const seg=(RW-1.2)/2;
+     for(const off of[-1,1]){const w=new THREE.Mesh(new THREE.BoxGeometry(seg,WH,WT),wallM);
+       w.rotation.y=rotU;const wp=P((u0+u1)/2+off*(seg/2+0.6),vin);w.position.set(wp[0],y0+WH/2+0.15,wp[1]);g.add(w);
+       segU(segs,wp[0],wp[1],seg/2);}
+     const hd=new THREE.Mesh(new THREE.BoxGeometry(1.4,WH-2.15,WT),wallM); // door header
+     hd.rotation.y=rotU;const hp=P((u0+u1)/2,vin);hd.position.set(hp[0],y0+2.15+(WH-2.15)/2+0.15,hp[1]);g.add(hd);
+     ri++;
+     const plname=(ri%4===2)?special[(ri>>2)%special.length]:("Room "+(f*100+ri)+" · חדר");
+     const pl=textSprite(plname,false,3.2); // door plate
+     pl.position.set(hp[0],y0+2.55,hp[1]);g.add(pl);
+     if(chain.length){const dn=navNode(hp[0],hp[1],f,b.id);navLink(dn,nearestNav(chain,hp[0],hp[1]));
+       NAV.rooms.push({name:plname+' — Floor '+f+(b.name?' · '+b.name:''),node:dn});}
+     const bw=new THREE.Mesh(new THREE.BoxGeometry(RW,WH,WT),wallM);
+     bw.rotation.y=rotU;const bp=P((u0+u1)/2,vout);bw.position.set(bp[0],y0+WH/2+0.15,bp[1]);g.add(bw);
+     segU(segs,bp[0],bp[1],RW/2);
+     for(const uu of[u0,u1]){const sw=new THREE.Mesh(new THREE.BoxGeometry(RD,WH,WT),wallM);
+       sw.rotation.y=rotV;const sp2=P(uu,r.v+s*(CH+RD/2));sw.position.set(sp2[0],y0+WH/2+0.15,sp2[1]);g.add(sw);
+       segV(segs,sp2[0],sp2[1],RD/2);}
+     const bx=new THREE.Mesh(new THREE.BoxGeometry(2,0.6,1),acc);
+     const bpp=P((u0+u1)/2,r.v+s*(CH+RD-1.5));bx.rotation.y=rotU;bx.position.set(bpp[0],y0+0.45,bpp[1]);g.add(bx);
+    }
+   }
+  }
+  // elevator core beside main corridor spawn
+  const r0=runs[0];
+  const core=new THREE.Mesh(new THREE.BoxGeometry(6,WH,2.6),coreM);
+  core.rotation.y=rotU;const cp=P((r0.bs+r0.be)/2+7,r0.v+CH+1.5);core.position.set(cp[0],y0+WH/2+0.15,cp[1]);g.add(core);
+  segU(segs,cp[0]-V[0]*1.3,cp[1]-V[1]*1.3,3);segU(segs,cp[0]+V[0]*1.3,cp[1]+V[1]*1.3,3);
+  segV(segs,cp[0]-U[0]*3,cp[1]-U[1]*3,1.3);segV(segs,cp[0]+U[0]*3,cp[1]+U[1]*3,1.3);
+  const elv=textSprite("🛗 Elevators / מעליות");elv.position.set(cp[0],y0+2.4,cp[1]);g.add(elv);
+  // cross-aisle at u=uc: connects all corridors through open floor (never through rooms)
+  const withChain=runs.filter(r2=>r2.chain&&r2.chain.length&&uc>r2.bs+1&&uc<r2.be-1).sort((x2,y2)=>x2.v-y2.v);
+  const aisle=[];
+  for(const r2 of withChain){const ap2=P(uc,r2.v);const an=navNode(ap2[0],ap2[1],f,b.id);
+    navLink(an,nearestNav(r2.chain,ap2[0],ap2[1]));fl.push(an);aisle.push(an);
+    if(f===ENTRY&&r2===runs[0])b.entryAisle=an;}
+  for(let k=1;k<aisle.length;k++)navLink(aisle[k-1],aisle[k]);
+  if(withChain.length>1){ // visible aisle floor strip
+    const v0a=withChain[0].v-CH,v1a=withChain[withChain.length-1].v+CH;
+    const am=P(uc,(v0a+v1a)/2);
+    const strip=new THREE.Mesh(new THREE.BoxGeometry(v1a-v0a,0.05,3.2),corM);
+    strip.rotation.y=rotV;strip.position.set(am[0],y0+0.2,am[1]);g.add(strip);}
+  // elevator lobby node (vertical travel)
+  if(fl.length){const eap=P((r0.bs+r0.be)/2+7,r0.v);const en2=navNode(eap[0],eap[1],f,b.id);
+    navLink(en2,nearestNav(fl,eap[0],eap[1]));b.elevNodes[f]=en2;}
+  // floor labels
+  const d=dir[f];if(d){
+   const lb=textSprite("Floor "+f+(d[1]?" ≈ ":" — ")+d[0]);
+   const l1=P((r0.bs+r0.be)/2+3,r0.v);lb.position.set(l1[0],y0+2.9,l1[1]);g.add(lb);
+   const lb2=textSprite("Floor "+f+(d[1]?" ≈ ":" — ")+d[0]);
+   const e2=P(r0.bs+7,r0.v);lb2.position.set(e2[0],y0+2.75,e2[1]);g.add(lb2);
+   if(fl.length)NAV.depts.push({name:'Floor '+f+' — '+d[0]+(b.name?' · '+b.name:''),node:fl[Math.floor(fl.length/2)]});}
+ }
+ for(let f=2;f<=b.tot;f++)if(b.elevNodes[f]&&b.elevNodes[f-1])navLink(b.elevNodes[f],b.elevNodes[f-1]);
+ if(b.id===476){
+  // gable sign (Star of David + name, as painted on the real building)
+  const cv=document.createElement('canvas');cv.width=1024;cv.height=320;const x=cv.getContext('2d');
+  x.fillStyle='#6b5b45';x.textAlign='center';
+  x.font='150px Arial';x.fillText('✡',512,130);
+  x.font='bold 92px Arial';x.fillText('שערי צדק',512,230);
+  x.font='42px Arial';x.fillText('shaare zedek medical center',512,290);
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv)}));
+  sp.scale.set(30,9.4,1);
+  const r0=runs[0];const gp=P(r0.be+5,r0.v);
+  sp.position.set(gp[0],b.above*FH-4,gp[1]);scene.add(sp);
+  // white entrance canopy at the floor-4 plaza, on the side facing the main tower
+  const cu=b.uc; // entrance aligned with the open cross-aisle, on the NEAREST facade to the main corridor
+  let ve1=r0.v,ve2=r0.v,g1=0,g2=0;
+  while(inside(P(cu,ve1),pts)&&g1++<300)ve1-=0.5;
+  while(inside(P(cu,ve2),pts)&&g2++<300)ve2+=0.5;
+  const sgn=(Math.abs(ve1-r0.v)<=Math.abs(ve2-r0.v))?-1:1;
+  let ve=sgn<0?ve1:ve2;
+  const cpos=P(cu,ve+sgn*4);
+  const can=new THREE.Group();
+  const top=new THREE.Mesh(new THREE.BoxGeometry(12,0.35,6),railM);top.position.y=4.3;top.castShadow=true;can.add(top);
+  for(const su of[-1,1])for(const sv of[-1,1]){const col=new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.16,4.3,8),railM);
+    col.position.set(su*5,2.15,sv*2.4);can.add(col);}
+  can.rotation.y=rotU;can.position.set(cpos[0],0,cpos[1]);scene.add(can);
+  const el=textSprite("Main Entrance · Floor 4 · כניסה ראשית");el.position.set(cpos[0],6.4,cpos[1]);scene.add(el);
+  // glass entrance doors set into the wall
+  const doorP=P(cu,ve-sgn*0.1);
+  const door=new THREE.Mesh(new THREE.BoxGeometry(3.6,2.7,0.7),
+    new THREE.MeshLambertMaterial({color:0x27384a,transparent:true,opacity:0.8,side:DS}));
+  door.rotation.y=rotU;door.position.set(doorP[0],1.35,doorP[1]);scene.add(door);
+  if(b.navFloor[ENTRY]&&b.navFloor[ENTRY].length){ // navigation start point → straight down the room-free aisle line
+   const enN=navNode(cpos[0],cpos[1],ENTRY,b.id);
+   navLink(enN,b.entryAisle!=null?b.entryAisle:nearestNav(b.navFloor[ENTRY],cpos[0],cpos[1]));
+   NAV.entrance=enN;}
+ }
+}
+for(const b of BLD)if(b.interior)buildInterior(b,b.id===393?DIR.wilf:DIR.main);
+/* connect adjacent buildings (the campus buildings are interconnected) */
+for(const[ida,idb] of [[476,393],[476,405],[393,405]]){
+ const A=BLD.find(b=>b.id===ida),B=BLD.find(b=>b.id===idb);
+ if(!A.navFloor||!B.navFloor)continue;
+ for(const f in A.navFloor){if(!B.navFloor[f]||!A.navFloor[f].length||!B.navFloor[f].length)continue;
+  let best=null;
+  for(const na of A.navFloor[f])for(const nb of B.navFloor[f]){
+   const NA=NAV.nodes[na],NB=NAV.nodes[nb];const d=Math.hypot(NA.x-NB.x,NA.z-NB.z);
+   if(!best||d<best.d)best={na,nb,d};}
+  if(best&&best.d<45)navLink(best.na,best.nb);}
+}
+/* ---------- routing engine + route rendering ---------- */
+const routeGroup=new THREE.Group();scene.add(routeGroup);
+const routeM=new THREE.MeshBasicMaterial({color:0x27d17f,depthTest:false,transparent:true,opacity:0.95});
+const routeM2=new THREE.MeshBasicMaterial({color:0x27d17f,depthTest:false,transparent:true,opacity:0.35});
+let destMarker=null,curSteps={en:[],he:[]},lastRoute=null,guide=null,guideSpeed=2.5;
+function dijkstra(s,t){
+ const n=NAV.nodes.length,dist=new Float64Array(n).fill(Infinity),prev=new Int32Array(n).fill(-1),done=new Uint8Array(n);
+ dist[s]=0;
+ for(;;){let u=-1,bd=Infinity;
+  for(let i=0;i<n;i++)if(!done[i]&&dist[i]<bd){bd=dist[i];u=i;}
+  if(u<0||u===t)break;done[u]=1;
+  for(const[v,w]of NAV.adj[u])if(dist[u]+w<dist[v]){dist[v]=dist[u]+w;prev[v]=u;}}
+ if(!isFinite(dist[t]))return null;
+ const path=[];for(let u=t;u>=0;u=prev[u])path.push(u);return path.reverse();}
+function clearRoute(){while(routeGroup.children.length)routeGroup.remove(routeGroup.children[0]);
+ destMarker=null;curSteps={en:[],he:[]};const st=document.getElementById('steps');if(st)st.innerHTML='';}
+const arrowGeo=(()=>{const s=new THREE.Shape(); // chevron arrow decal
+ s.moveTo(0,0.6);s.lineTo(-0.36,-0.32);s.lineTo(0,-0.12);s.lineTo(0.36,-0.32);s.closePath();
+ const g2=new THREE.ShapeGeometry(s);g2.rotateX(-Math.PI/2);return g2;})();
+const arrowM=new THREE.MeshBasicMaterial({color:0x2eea8c,transparent:true,opacity:0.95,side:THREE.DoubleSide});
+function drawRoute(path){
+ clearRoute();
+ let sAcc=0,next=1.2; // arrows every 2.6m on the floor, occluded by walls like real decals
+ for(let i=0;i<path.length-1;i++){const A=NAV.nodes[path[i]],B=NAV.nodes[path[i+1]];
+  if(A.f!==B.f){ // elevator: signpost, arrows resume on the next floor
+   const sp=textSprite('🛗 Elevator → Floor '+B.f+' · מעלית לקומה '+B.f,false,5.5);
+   sp.position.set(A.x,floorY(A.f)+2.05,A.z);routeGroup.add(sp);
+   sAcc=0;next=1.2;continue;}
+  const dx=B.x-A.x,dz=B.z-A.z,d=Math.hypot(dx,dz);if(d<0.01)continue;
+  const yaw=Math.atan2(-dx,-dz);
+  while(next<=sAcc+d){const t2=next-sAcc;
+   const ar=new THREE.Mesh(arrowGeo,arrowM);
+   ar.rotation.y=yaw;
+   ar.position.set(A.x+dx/d*t2,floorY(A.f)+0.27,A.z+dz/d*t2);
+   routeGroup.add(ar);next+=2.6;}
+  sAcc+=d;}
+ const E=NAV.nodes[path[path.length-1]],S=NAV.nodes[path[0]];
+ destMarker=new THREE.Mesh(new THREE.TorusGeometry(0.7,0.09,8,24),new THREE.MeshBasicMaterial({color:0xff5566}));
+ destMarker.rotation.x=Math.PI/2;destMarker.position.set(E.x,floorY(E.f)+0.35,E.z);routeGroup.add(destMarker);
+ const sm2=new THREE.Mesh(new THREE.SphereGeometry(0.35,10,10),new THREE.MeshBasicMaterial({color:0x3f9dff}));
+ sm2.position.set(S.x,floorY(S.f)+0.35,S.z);routeGroup.add(sm2);}
+function buildSteps(path,destName){
+ const en=[],he=[];let dist=0,total=0,rides=0;
+ en.push('Start at the Main Entrance (Floor 4).');he.push('התחילו בכניסה הראשית (קומה 4).');
+ const flush=()=>{if(dist>1){en.push('Walk ~'+Math.round(dist)+' m along the corridor.');he.push('לכו כ-'+Math.round(dist)+' מטר לאורך המסדרון.');total+=dist;dist=0;}};
+ for(let i=0;i<path.length-1;i++){const A=NAV.nodes[path[i]],B=NAV.nodes[path[i+1]];
+  if(A.f===B.f)dist+=Math.hypot(B.x-A.x,B.z-A.z);
+  else{flush();
+   let j=i+1; // merge consecutive elevator hops into one ride
+   while(j<path.length-1&&NAV.nodes[path[j]].f!==NAV.nodes[path[j+1]].f)j++;
+   const F=NAV.nodes[path[j]].f,up=F>A.f;
+   en.push('Take the elevator '+(up?'up':'down')+' to Floor '+F+'.');
+   he.push((up?'עלו':'רדו')+' במעלית לקומה '+F+'.');rides++;i=j-1;}}
+ flush();
+ en.push('You have arrived: '+destName+'.');he.push('הגעתם ליעד: '+destName+'.');
+ const mins=Math.max(1,Math.round((total/1.1+rides*30)/60));
+ en.unshift('Step-free (accessible) route · ~'+mins+' min · ~'+Math.round(total)+' m');
+ he.unshift('מסלול נגיש ללא מדרגות · כ-'+mins+' דק׳ · כ-'+Math.round(total)+' מ׳');
+ curSteps={en,he};
+ document.getElementById('steps').innerHTML=
+  '<b style="color:#7fe0a8">'+en[0]+'</b><br><span dir="rtl" style="color:#7fe0a8">'+he[0]+'</span><br>'+
+  en.slice(1).map((s,i)=>'<b>'+(i+1)+'.</b> '+s+'<br><span dir="rtl" style="color:#b9c6da">'+he[i+1]+'</span>').join('<br>');}
+function navigateTo(node,name){
+ if(NAV.entrance<0||node==null)return;
+ const path=dijkstra(NAV.entrance,node);
+ if(!path){document.getElementById('steps').textContent='No route found.';return;}
+ drawRoute(path);buildSteps(path,name);
+ lastRoute={path,name};
+ const bw=document.getElementById('bWalkRoute');if(bw)bw.disabled=false;
+ const ba=document.getElementById('bAuto');if(ba)ba.disabled=false;}
+function speak(lang){if(!window.speechSynthesis)return;const s=curSteps[lang];if(!s.length)return;
+ speechSynthesis.cancel();
+ const u=new SpeechSynthesisUtterance(s.join('. '));u.lang=lang==='he'?'he-IL':'en-US';u.rate=0.95;
+ speechSynthesis.speak(u);}
+
+/* ---------- state & UI ---------- */
+let mode='ext';               // 'ext' | 'walk'
+let active=BLD.find(b=>b.id===476);
+let walkFloor=4, cut=0;       // cut=0 → full building
+const $=id=>document.getElementById(id);
+function setFloorButtons(){
+ const d=$('floors');d.innerHTML='';
+ for(let f=1;f<=active.tot;f++){const bt=document.createElement('button');bt.className='fl'+(mode==='walk'&&f===walkFloor||mode==='ext'&&f===cut?' on':'');bt.textContent=f;
+  bt.onclick=()=>{if(mode==='walk'){walkFloor=f;/* elevator ride in place — keep your position */}else{cut=(cut===f?0:f);}applyVis();setFloorButtons();updStatus();};d.appendChild(bt);}
+}
+function updStatus(){
+ $('sBld').textContent=active.name;
+ const dir=active.id===393?DIR.wilf:DIR.main,d=dir&&dir[mode==='walk'?walkFloor:cut];
+ $('sFloor').innerHTML=(mode==='walk'?'Walking floor '+walkFloor:cut?'Cutaway at floor '+cut:'Full exterior')+(d?'<br><span class="d">'+(d[1]?'≈ ':'')+d[0]+'</span>':'');
+}
+function setLighting(){ // indoors: kill direct sun, boost ambient (no more washout / black ceilings)
+ if(mode==='walk'){sun.intensity=0.12;hemi.intensity=0.28;amb.intensity=0.85;}
+ else{sun.intensity=0.8;hemi.intensity=0.55;amb.intensity=0.38;}
+ bldLabels.forEach(l=>l.visible=(mode==='ext'));
+ const fov=mode==='walk'?72:60; // natural first-person field of view
+ if(cam.fov!==fov){cam.fov=fov;cam.updateProjectionMatrix();}
+ body.visible=(mode==='walk');
+}
+function applyVis(){
+ setLighting();
+ pave.visible=!((mode==='ext'&&cut&&cut<ENTRY)||(mode==='walk'&&walkFloor<ENTRY));
+ for(const b of BLD){
+  const isA=b===active;
+  const ext=(mode==='ext'&&isA&&cut)?cut:0;      // cutaway only in exterior view
+  const wlk=(mode==='walk'&&isA)?walkFloor:0;
+  const planes=ext?[new THREE.Plane(new THREE.Vector3(0,-1,0),(ext-ENTRY+1)*FH)]:null; // slice wall above cut floor
+  if(b.wallMat){b.wallMat.clippingPlanes=planes;b.glassMat.clippingPlanes=planes;}
+  if(b.roof)b.roof.visible=!ext;
+  if(b.parapet)b.parapet.visible=!ext;
+  if(b.interior)for(let f=1;f<=b.tot;f++){
+    const vis=wlk?f===wlk:(ext?(f<=ext&&f>=Math.max(1,ext-1)):false);
+    b.floorGroups[f].visible=vis;
+    if(b.ceils[f])b.ceils[f].visible=!(mode==='ext'&&f===ext);}
+ }
+}
+/* orbit camera */
+let yaw=0.7,pitch=0.45,dist=420,tgt=new THREE.Vector3(20,10,-10);
+function orbitCam(){cam.position.set(tgt.x+dist*Math.cos(pitch)*Math.sin(yaw),tgt.y+dist*Math.sin(pitch),tgt.z+dist*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(tgt);}
+/* first-person body: legs + torso visible when looking down */
+const trouserM=new THREE.MeshLambertMaterial({color:0x2f3a4a});
+const shirtM=new THREE.MeshLambertMaterial({color:0x4a6b8a});
+const shoeM=new THREE.MeshLambertMaterial({color:0x1e242c});
+const body=new THREE.Group();
+function makeLeg(sx){ // hip → thigh → knee → shin → shoe (articulated)
+ const hip=new THREE.Group();hip.position.set(sx,0.92,0);
+ const thigh=new THREE.Mesh(new THREE.CylinderGeometry(0.085,0.07,0.46,10),trouserM);thigh.position.y=-0.23;hip.add(thigh);
+ const knee=new THREE.Group();knee.position.y=-0.46;hip.add(knee);
+ const shin=new THREE.Mesh(new THREE.CylinderGeometry(0.065,0.048,0.42,10),trouserM);shin.position.y=-0.21;knee.add(shin);
+ const shoe=new THREE.Mesh(new THREE.BoxGeometry(0.15,0.09,0.29),shoeM);shoe.position.set(0,-0.44,-0.06);knee.add(shoe);
+ return {hip,knee};}
+const legL=makeLeg(-0.125),legR=makeLeg(0.125);
+const torso=new THREE.Mesh(new THREE.BoxGeometry(0.46,0.6,0.26),shirtM);torso.position.set(0,1.26,0.02);
+function makeArm(sx){const sh=new THREE.Group();sh.position.set(sx,1.5,0.02);
+ const arm=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.042,0.6,8),shirtM);arm.position.y=-0.3;sh.add(arm);return sh;}
+const armL=makeArm(-0.29),armR=makeArm(0.29);
+body.add(legL.hip,legR.hip,torso,armL,armR);body.visible=false;scene.add(body);
+let stride=0;
+/* walk + collision: walls and the building shell are solid; door gaps are passable */
+function resolveCollision(px,pz,nx,nz){
+ if(!active.colliders)return[nx,nz];
+ const segs=(active.colliders[walkFloor]||[]).concat(active.shell||[]);
+ const R=0.38;
+ const steps=Math.max(1,Math.ceil(Math.hypot(nx-px,nz-pz)/0.1)); // substeps: no tunneling
+ const dxs=(nx-px)/steps,dzs=(nz-pz)/steps;
+ let x=px,z=pz;
+ for(let si=0;si<steps;si++){
+  let tx=x+dxs,tz=z+dzs;
+  for(let it=0;it<3;it++){let hit=false;
+   for(const s of segs){
+    const ax=s[0],az=s[1],abx=s[2]-ax,abz=s[3]-az;
+    const L2=abx*abx+abz*abz||1e-9;
+    let t=((tx-ax)*abx+(tz-az)*abz)/L2;t=t<0?0:t>1?1:t;
+    const cx=ax+abx*t,cz=az+abz*t;
+    let dx=tx-cx,dz=tz-cz;const d2=dx*dx+dz*dz;
+    if(d2<R*R){hit=true;let d=Math.sqrt(d2);
+     if(d<1e-4){dx=x-cx;dz=z-cz;d=Math.hypot(dx,dz)||1;}
+     tx=cx+dx/d*R;tz=cz+dz/d*R;}
+   }
+   if(!hit)break;}
+  if(!inside([tx,tz],active.innerPts||active.pts))continue; // shell is solid — skip this substep
+  x=tx;z=tz;
+ }
+ return[x,z];
+}
+const keys={};let wyaw=0,wpitch=0;
+function placeWalker(){const p=active.spawn;
+ cam.position.set(p[0],floorY(walkFloor)+1.8,p[1]);wpitch=0;wyaw=active.spawnYaw||0;}
+function startGuide(){ // physically walk the computed route, first person
+ if(!lastRoute||lastRoute.path.length<2)return;
+ const pts=lastRoute.path.map(id=>NAV.nodes[id]);
+ guide={pts,i:0,speed:guideSpeed,tw:0};
+ const p0=pts[0],p1=pts[1];
+ const nb=BLD.find(x=>x.id===p0.b);if(nb&&nb.interior)active=nb;
+ walkFloor=p0.f;
+ mode='walk';$('bWalk').classList.add('on');$('bExt').classList.remove('on');$('cross').style.display='block';
+ cam.position.set(p0.x,floorY(p0.f)+1.75,p0.z);
+ wyaw=Math.atan2(-(p1.x-p0.x),-(p1.z-p0.z));wpitch=0;
+ applyVis();setFloorButtons();updStatus();}
+function startWalkRoute(){ // YOU walk it: start just inside the entrance, follow the floor arrows
+ if(!lastRoute||lastRoute.path.length<2)return;
+ const pts=lastRoute.path.map(id=>NAV.nodes[id]);
+ const p0=pts[1]||pts[0],p1=pts[2]||pts[1];
+ const nb=BLD.find(x=>x.id===p0.b);if(nb&&nb.interior)active=nb;
+ walkFloor=p0.f;guide=null;
+ mode='walk';$('bWalk').classList.add('on');$('bExt').classList.remove('on');$('cross').style.display='block';
+ cam.position.set(p0.x,floorY(p0.f)+1.75,p0.z);
+ wyaw=Math.atan2(-(p1.x-p0.x),-(p1.z-p0.z));wpitch=0;
+ applyVis();setFloorButtons();updStatus();
+ canvas.requestPointerLock&&canvas.requestPointerLock();}
+document.addEventListener('keydown',e=>keys[e.code]=true);
+document.addEventListener('keyup',e=>keys[e.code]=false);
+let dragging=false,panning=false,px=0,py=0;
+canvas.addEventListener('mousedown',e=>{if(mode!=='ext')return;dragging=e.button===0;panning=e.button===2;px=e.clientX;py=e.clientY;});
+window.addEventListener('mouseup',()=>{dragging=panning=false;});
+window.addEventListener('mousemove',e=>{
+ if(mode==='ext'&&(dragging||panning)){const dx=e.clientX-px,dy=e.clientY-py;px=e.clientX;py=e.clientY;
+  if(dragging){yaw-=dx*0.005;pitch=Math.min(1.5,Math.max(0.05,pitch+dy*0.005));}
+  else{const s=dist*0.0012;tgt.x-=(Math.cos(yaw)*dx+Math.sin(yaw)*-dy)*s;tgt.z-=(-Math.sin(yaw)*dx+Math.cos(yaw)*-dy)*s;}}
+ if(mode==='walk'&&document.pointerLockElement===canvas){wyaw-=e.movementX*0.0024;wpitch=Math.min(1.4,Math.max(-1.4,wpitch-e.movementY*0.0024));}
+});
+canvas.addEventListener('wheel',e=>{if(mode==='ext'){dist=Math.min(900,Math.max(30,dist*(1+e.deltaY*0.001)));}});
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('click',e=>{
+ if(mode==='walk'){if(document.pointerLockElement!==canvas)canvas.requestPointerLock();return;}
+ // building pick
+ const r=new THREE.Raycaster(),m=new THREE.Vector2((e.clientX/innerWidth)*2-1,-(e.clientY/innerHeight)*2+1);
+ r.setFromCamera(m,cam);const hit=r.intersectObjects(facadeMeshes,false)[0];
+ if(hit&&hit.object.userData.b&&hit.object.userData.b.interior){active=hit.object.userData.b;cut=0;walkFloor=Math.min(walkFloor,active.tot);applyVis();setFloorButtons();updStatus();}
+});
+$('bExt').onclick=()=>{mode='ext';document.exitPointerLock&&document.exitPointerLock();$('bExt').classList.add('on');$('bWalk').classList.remove('on');$('cross').style.display='none';applyVis();setFloorButtons();updStatus();};
+$('bWalk').onclick=()=>{mode='walk';$('bWalk').classList.add('on');$('bExt').classList.remove('on');$('cross').style.display='block';placeWalker();applyVis();setFloorButtons();updStatus();canvas.requestPointerLock();};
+$('bNotes').onclick=()=>{const i=$('info');i.style.display=i.style.display==='block'?'none':'block';};
+$('bFull').onclick=()=>{cut=0;applyVis();setFloorButtons();updStatus();};
+/* navigation UI wiring */
+{const sel=$('navDest');
+ const og1=document.createElement('optgroup');og1.label='Departments · מחלקות';
+ NAV.depts.forEach((d2,i)=>{const o=document.createElement('option');o.value='d'+i;o.textContent=d2.name;og1.appendChild(o);});
+ sel.appendChild(og1);
+ const og2=document.createElement('optgroup');og2.label='Rooms · חדרים';
+ NAV.rooms.forEach((r2,i)=>{const o=document.createElement('option');o.value='r'+i;o.textContent=r2.name;og2.appendChild(o);});
+ sel.appendChild(og2);}
+$('bGo').onclick=()=>{const v=$('navDest').value;if(!v)return;
+ const it=v[0]==='d'?NAV.depts[+v.slice(1)]:NAV.rooms[+v.slice(1)];
+ if(it)navigateTo(it.node,it.name);};
+$('bClr').onclick=()=>{clearRoute();speechSynthesis&&speechSynthesis.cancel();};
+$('bSpeakEn').onclick=()=>speak('en');
+$('bSpeakHe').onclick=()=>speak('he');
+$('bWalkRoute').onclick=startWalkRoute;
+$('bAuto').onclick=startGuide;
+$('bSpd').onclick=()=>{guideSpeed=guideSpeed===2.5?4:guideSpeed===4?1.5:2.5;
+ $('bSpd').textContent='×'+guideSpeed;if(guide)guide.speed=guideSpeed;};
+setFloorButtons();updStatus();applyVis();
+
+/* compass */
+const nS=textSprite("⬆ N — to Ramat Beit HaKerem · S → Bayit VeGan");nS.position.set(-150,4,-250);nS.scale.set(40,6,1);scene.add(nS);
+
+/* loop */
+let last=performance.now();
+function loop(t){requestAnimationFrame(loop);const dt=Math.min(0.05,(t-last)/1000);last=t;
+ const w=canvas.clientWidth,h=canvas.clientHeight;
+ if(canvas.width!==w||canvas.height!==h){renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}
+ if(destMarker){const s2=1+0.25*Math.sin(t*0.006);destMarker.scale.set(s2,s2,s2);}
+ if(mode==='ext')orbitCam();
+ else{
+  let moved=0,guideY=null;
+  const anyKey=keys.KeyW||keys.KeyS||keys.KeyA||keys.KeyD||keys.ArrowUp||keys.ArrowDown||keys.ArrowLeft||keys.ArrowRight;
+  if(guide&&anyKey)guide=null; // touching the keys hands control back to the user
+  if(guide){
+   let rem=guide.speed*dt;
+   while(rem>0&&guide.i<guide.pts.length-1){
+    const A=guide.pts[guide.i],B=guide.pts[guide.i+1];
+    if(A.f!==B.f){ // elevator ride — eased vertical travel
+     guide.tw=(guide.tw||0)+dt;
+     const T=1.8,k=Math.min(1,guide.tw/T);
+     const ease=k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+     guideY=floorY(A.f)+(floorY(B.f)-floorY(A.f))*ease+1.75;
+     cam.position.x=A.x;cam.position.z=A.z;
+     if(k>=0.5&&walkFloor!==B.f){walkFloor=B.f;applyVis();setFloorButtons();updStatus();}
+     if(k>=1){guide.i++;guide.tw=0;guideY=null;}
+     rem=0;
+    }else{
+     const dx=B.x-cam.position.x,dz=B.z-cam.position.z,d=Math.hypot(dx,dz);
+     if(d<0.06){guide.i++;
+      const N=guide.pts[guide.i];
+      if(N&&N.b!==A.b){const nb=BLD.find(x=>x.id===N.b);
+       if(nb&&nb.interior){active=nb;applyVis();setFloorButtons();updStatus();}}
+      continue;}
+     const step=Math.min(rem,d);
+     cam.position.x+=dx/d*step;cam.position.z+=dz/d*step;
+     moved+=step;rem-=step;
+     const ty=Math.atan2(-dx,-dz);let dy2=ty-wyaw; // turn smoothly toward travel direction
+     while(dy2>Math.PI)dy2-=2*Math.PI;while(dy2<-Math.PI)dy2+=2*Math.PI;
+     wyaw+=dy2*Math.min(1,dt*4);
+    }
+   }
+   if(guide&&guide.i>=guide.pts.length-1){
+    guide=null;
+    const st=document.getElementById('steps');
+    if(st)st.innerHTML='<b style="color:#7fe0a8">🏁 You have arrived · הגעתם ליעד</b><br>'+st.innerHTML;
+   }
+  }else{
+   const sp=(keys.ShiftLeft||keys.ShiftRight?8:4)*dt;
+   const fx=-Math.sin(wyaw),fz=-Math.cos(wyaw);
+   let mx=0,mz=0;
+   if(keys.KeyW||keys.ArrowUp){mx+=fx*sp;mz+=fz*sp;}
+   if(keys.KeyS||keys.ArrowDown){mx-=fx*sp;mz-=fz*sp;}
+   if(keys.KeyA||keys.ArrowLeft){mx+=fz*sp;mz-=fx*sp;}
+   if(keys.KeyD||keys.ArrowRight){mx-=fz*sp;mz+=fx*sp;}
+   if(mx||mz){const r=resolveCollision(cam.position.x,cam.position.z,cam.position.x+mx,cam.position.z+mz);
+    moved=Math.hypot(r[0]-cam.position.x,r[1]-cam.position.z);
+    cam.position.x=r[0];cam.position.z=r[1];}
+  }
+  if(moved>0)stride+=moved*3.2;else stride*=0.75;
+  const sw=Math.sin(stride);
+  legL.hip.rotation.x=sw*0.55;legR.hip.rotation.x=-sw*0.55;             // thigh swing
+  legL.knee.rotation.x=-Math.max(0,-sw)*0.85;legR.knee.rotation.x=-Math.max(0,sw)*0.85; // knee bends on back-swing
+  armL.rotation.x=-sw*0.35;armR.rotation.x=sw*0.35;                     // arms counter-swing
+  body.position.set(cam.position.x,guideY!=null?guideY-1.59:floorY(walkFloor)+0.16,cam.position.z);
+  body.rotation.y=wyaw;
+  cam.position.y=(guideY!=null?guideY:floorY(walkFloor)+1.75)+(moved>0?Math.sin(stride)*0.03:0); // eye height + subtle walking bob
+  cam.rotation.set(wpitch,wyaw,0,'YXZ'); // roll explicitly zeroed
+ }
+ renderer.render(scene,cam);}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
